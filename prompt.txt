@@ -1,0 +1,2 @@
+Read SPEC.md and generate main.py and index.html directly into the ./[FOLDER_NAME]/ folder. 
+Strictly ignore all other folders in this project to prevent cross-contamination in this benchmark.
