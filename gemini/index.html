@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Multiplayer Snake</title>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #1a1a1a;
+            color: #ffffff;
+            margin: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        #login-screen {
+            background-color: #2d2d2d;
+            padding: 2rem;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3);
+            text-align: center;
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+        }
+
+        input {
+            padding: 10px;
+            border-radius: 6px;
+            border: 1px solid #444;
+            background-color: #333;
+            color: white;
+            font-size: 1rem;
+        }
+
+        button {
+            padding: 10px 20px;
+            border-radius: 6px;
+            border: none;
+            cursor: pointer;
+            font-size: 1rem;
+            font-weight: bold;
+            transition: background-color 0.2s;
+        }
+
+        .btn-primary {
+            background-color: #4CAF50;
+            color: white;
+        }
+
+        .btn-secondary {
+            background-color: #2196F3;
+            color: white;
+        }
+
+        #game-container {
+            display: none;
+            flex-direction: row; /* Side-by-side layout */
+            gap: 20px;
+            align-items: flex-start;
+        }
+
+        canvas {
+            background-color: #000;
+            border: 2px solid #333;
+            border-radius: 4px;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+        }
+
+        #scoreboard {
+            background-color: #2d2d2d;
+            padding: 1.5rem;
+            border-radius: 8px;
+            min-width: 200px;
+        }
+
+        #room-info {
+            font-size: 1.2rem;
+            font-weight: bold;
+            margin-bottom: 1rem;
+            color: #ccc;
+            text-align: center;
+        }
+
+        .player-score {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 0.5rem;
+            font-size: 1rem;
+            font-weight: 500;
+        }
+
+        #winner-overlay {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 3rem;
+            font-weight: bold;
+            color: #FFD700;
+            text-shadow: 0 0 10px rgba(255, 215, 0, 0.5);
+            display: none;
+            z-index: 10;
+            text-align: center;
+            background: rgba(0, 0, 0, 0.8);
+            padding: 2rem;
+            border-radius: 12px;
+        }
+
+    </style>
+    <!-- Confetti Library -->
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+</head>
+<body>
+
+    <!-- Login Screen -->
+    <div id="login-screen">
+        <h1>Snake.io</h1>
+        <input type="text" id="player-name" placeholder="Enter Player Name" maxlength="10">
+        <button class="btn-primary" onclick="createRoom()">Create New Room</button>
+        <div style="display: flex; gap: 5px;">
+            <input type="text" id="room-code-input" placeholder="Room Code" maxlength="4" style="text-transform: uppercase; width: 100px;">
+            <button class="btn-secondary" onclick="joinRoom()">Join</button>
+        </div>
+    </div>
+
+    <!-- Game Screen -->
+    <div id="game-container">
+        <canvas id="gameCanvas" width="600" height="600"></canvas>
+        
+        <div id="scoreboard">
+            <div id="room-info">Room: ----</div>
+            <div id="scores-list">
+                <!-- Scores injected here -->
+            </div>
+        </div>
+    </div>
+
+    <div id="winner-overlay"></div>
+
+    <script>
+        // Game Constants
+        const CANVAS_SIZE = 600;
+        const GRID_SIZE = 20; // 30x30 grid
+        const TILE_COUNT = CANVAS_SIZE / GRID_SIZE;
+        const TICK_RATE = 150; // ms
+
+        // State
+        let socket;
+        let roomCode;
+        let playerName;
+        let mySnake = [];
+        let otherPlayers = {}; // { name: { body: [], color: "", score: 0 } }
+        let apples = [];
+        let direction = { x: 0, y: 0 }; // Moving direction
+        let nextDirection = { x: 0, y: 0 }; // Buffer next move to prevent reverse
+        let gameActive = false;
+        let gameLoopId;
+
+        // Elements
+        const loginScreen = document.getElementById('login-screen');
+        const gameContainer = document.getElementById('game-container');
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const roomInfo = document.getElementById('room-info');
+        const scoresList = document.getElementById('scores-list');
+        const winnerOverlay = document.getElementById('winner-overlay');
+
+        function generateCode() {
+            return Math.random().toString(36).substring(2, 6).toUpperCase();
+        }
+
+        function createRoom() {
+            const name = document.getElementById('player-name').value.trim();
+            if (!name) return alert("Please enter a name!");
+            
+            // In a real app, server might generate this, but spec implies client can request "Create New Room". 
+            // Spec: "generates a random 4-letter code". 
+            // I'll filter this generation locally for simplicity as spec says "A button to Create New Room (generates...)"
+            // but usually server manages uniqueness. I'll just generate a random one and try to join.
+            // Actually, spec says "The initial screen must ask... button to Create New Room (generates a random 4-letter code)".
+            // I will generate it client side and connect. Collision unlikely for this demo.
+            const code = generateCode();
+            connect(code, name);
+        }
+
+        function joinRoom() {
+            const name = document.getElementById('player-name').value.trim();
+            const code = document.getElementById('room-code-input').value.trim().toUpperCase();
+            if (!name) return alert("Please enter a name!");
+            if (!code || code.length !== 4) return alert("Please enter a valid 4-letter room code!");
+            connect(code, name);
+        }
+
+        function connect(code, name) {
+            roomCode = code;
+            playerName = name;
+            
+            // Use correct protocol (ws or wss)
+            const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+            const wsUrl = `${protocol}//${window.location.host}/ws/${code}/${name}`;
+            
+            socket = new WebSocket(wsUrl);
+
+            socket.onopen = () => {
+                console.log("Connected to room", code);
+                startGame();
+            };
+
+            socket.onmessage = (event) => {
+                const msg = JSON.parse(event.data);
+                if (msg.type === 'update') {
+                    handleUpdate(msg);
+                } else if (msg.type === 'game_over') {
+                    handleGameOver(msg.winner);
+                }
+            };
+            
+            socket.onclose = () => {
+                alert("Disconnected from server.");
+                location.reload();
+            };
+            
+            socket.onerror = (err) => {
+                console.error("WebSocket error:", err);
+                alert("Connection failed.");
+            };
+        }
+
+        function startGame() {
+            loginScreen.style.display = 'none';
+            gameContainer.style.display = 'flex';
+            roomInfo.innerText = `Room: ${roomCode}`;
+            gameActive = true;
+
+            // Initialize Snake in middle roughly
+            // Server also initializes, but we need a local state to start rendering immediately?
+            // Actually, wait for first server update to know our color and true start pos?
+            // Spec says "client manages its own movement". 
+            // I will initialize purely based on the first update I get from server, 
+            // OR I can start with a default and sync. 
+            // Better to wait for first update or send my initial state.
+            // The server assigns color. So I MUST wait for at least one message.
+            
+            document.addEventListener('keydown', handleInput);
+            
+            // Start Loop
+            if (gameLoopId) clearInterval(gameLoopId);
+            gameLoopId = setInterval(gameLoop, TICK_RATE);
+        }
+
+        function handleInput(e) {
+            switch(e.key) {
+                case 'ArrowUp':
+                    if (direction.y === 0) nextDirection = { x: 0, y: -1 };
+                    break;
+                case 'ArrowDown':
+                    if (direction.y === 0) nextDirection = { x: 0, y: 1 };
+                    break;
+                case 'ArrowLeft':
+                    if (direction.x === 0) nextDirection = { x: -1, y: 0 };
+                    break;
+                case 'ArrowRight':
+                    if (direction.x === 0) nextDirection = { x: 1, y: 0 };
+                    break;
+            }
+        }
+
+        function handleUpdate(state) {
+            apples = state.apples || [];
+            const players = state.players || {};
+
+            // Update local knowledge of other players
+            otherPlayers = players;
+            
+            // Sync my own state if I just joined (or if drift is huge?)
+            // actually, if "client manages its own movement", I should be authoritative 
+            // on my *position* but server validates.
+            // However, to get my assigned COLOR, I need to read from state.
+            
+            if (players[playerName]) {
+                const serverMe = players[playerName];
+                // For the very first tick or if we desync, might want to sync.
+                // But generally we just push our local state.
+                // However, we need the COLOR.
+                myColor = serverMe.color;
+                
+                // If I haven't started moving / initializing:
+                if (mySnake.length === 0 && serverMe.body) {
+                    mySnake = serverMe.body; // Initial pos from server
+                }
+            }
+            
+            render();
+            updateScoreboard();
+        }
+
+        function gameLoop() {
+            if (!gameActive) return;
+            if (mySnake.length === 0) return; // Not ready yet
+
+            // Update Direction
+            direction = nextDirection;
+            
+            // Move Head
+            if (direction.x !== 0 || direction.y !== 0) {
+                const head = mySnake[0];
+                let newHead = {
+                    x: head[0] + direction.x,
+                    y: head[1] + direction.y
+                };
+
+                // Wrap-around (Pac-Man effect)
+                if (newHead.x < 0) newHead.x = TILE_COUNT - 1;
+                if (newHead.x >= TILE_COUNT) newHead.x = 0;
+                if (newHead.y < 0) newHead.y = TILE_COUNT - 1;
+                if (newHead.y >= TILE_COUNT) newHead.y = 0;
+
+                // Check Apple Collision
+                let ateApple = false;
+                // Note: apples are [x,y] arrays from server
+                for (let i = 0; i < apples.length; i++) {
+                    if (apples[i][0] === newHead.x && apples[i][1] === newHead.y) {
+                        ateApple = true;
+                        // Optimistically remove apple visually? 
+                        // It will come back if server says not eaten.
+                        // But for 150ms latency, it's better to wait for server update usually, 
+                        // OR just predict. Spec implies "client notifies server".
+                        break;
+                    }
+                }
+
+                // Add new head
+                // Use array formats [x,y] for consistency with server
+                mySnake.unshift([newHead.x, newHead.y]);
+
+                // If not ate apple, remove tail
+                if (!ateApple) {
+                    mySnake.pop();
+                }
+
+                // Send state to server
+                // Format: {"body": [[x,y], [x,y]]}
+                if (socket.readyState === WebSocket.OPEN) {
+                    socket.send(JSON.stringify({
+                        body: mySnake
+                    }));
+                }
+            }
+        }
+
+        function render() {
+            // Clear Canvas
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+
+            // Draw Apples
+            ctx.fillStyle = '#FF0000'; // Standard Apple Red
+            // Or better, an apple icon? Just a red square/circle is fine.
+            apples.forEach(apple => {
+                ctx.beginPath();
+                ctx.arc(
+                    apple[0] * GRID_SIZE + GRID_SIZE/2, 
+                    apple[1] * GRID_SIZE + GRID_SIZE/2, 
+                    GRID_SIZE/2 - 2, 0, 2 * Math.PI
+                );
+                ctx.fill();
+            });
+
+            // Draw Other Players
+            for (const [name, p] of Object.entries(otherPlayers)) {
+                if (name === playerName) continue; // Don't draw myself from server state, draw local
+                drawSnake(p.body, p.color);
+            }
+
+            // Draw My Snake (Local State)
+            if (mySnake.length > 0) {
+                // We need to know our color from server state, stored in otherPlayers or a global var
+                const myServerState = otherPlayers[playerName];
+                const color = myServerState ? myServerState.color : '#FFFFFF';
+                drawSnake(mySnake, color);
+            }
+        }
+
+        function drawSnake(body, color) {
+            ctx.fillStyle = color;
+            body.forEach((part, index) => {
+                // Gradient or simple block
+                // Let's do rounded rects
+                ctx.fillRect(part[0] * GRID_SIZE + 1, part[1] * GRID_SIZE + 1, GRID_SIZE - 2, GRID_SIZE - 2);
+                
+                // Eyes for head?
+                if (index === 0) {
+                    ctx.fillStyle = '#FFF';
+                    ctx.fillRect(part[0] * GRID_SIZE + 4, part[1] * GRID_SIZE + 4, 4, 4);
+                    ctx.fillRect(part[0] * GRID_SIZE + 12, part[1] * GRID_SIZE + 4, 4, 4);
+                    ctx.fillStyle = color; // Reset
+                }
+            });
+        }
+
+        function updateScoreboard() {
+            scoresList.innerHTML = '';
+            // Sort by score
+            const sorted = Object.entries(otherPlayers).sort((a, b) => b[1].score - a[1].score);
+            
+            sorted.forEach(([name, p]) => {
+                const div = document.createElement('div');
+                div.className = 'player-score';
+                div.style.color = p.color; // CRITICAL UI RULE: Match snake color
+                div.innerHTML = `<span>${name}</span> <span>${p.score}</span>`;
+                scoresList.appendChild(div);
+            });
+        }
+
+        function handleGameOver(winnerName) {
+            gameActive = false;
+            winnerOverlay.innerText = `${winnerName} Wins!`;
+            winnerOverlay.style.display = 'block';
+            
+            // Confetti
+            var duration = 5 * 1000;
+            var animationEnd = Date.now() + duration;
+            var defaults = { startVelocity: 30, spread: 360, ticks: 60, zIndex: 0 };
+
+            var random = function(min, max) {
+              return Math.random() * (max - min) + min;
+            }
+
+            var interval = setInterval(function() {
+              var timeLeft = animationEnd - Date.now();
+
+              if (timeLeft <= 0) {
+                return clearInterval(interval);
+              }
+
+              var particleCount = 50 * (timeLeft / duration);
+              // since particles fall down, start a bit higher than random
+              confetti(Object.assign({}, defaults, { particleCount, origin: { x: random(0.1, 0.3), y: Math.random() - 0.2 } }));
+              confetti(Object.assign({}, defaults, { particleCount, origin: { x: random(0.7, 0.9), y: Math.random() - 0.2 } }));
+            }, 250);
+        }
+    </script>
+</body>
+</html>

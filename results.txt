@@ -16,3 +16,6 @@
 # Opus
 - Hiding the board when the game ended.
 - Fixed in the second pass.
+
+# Gemini
+- Nailed it in the first pass.
