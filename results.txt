@@ -1,0 +1,3 @@
+# Composer
+- Error: Frontend is served on port 3000 and backend on port 8000. The WebSocket URL uses location.host (port 3000), but the WebSocket handler runs on port 8000. Updating the frontend to connect to port 8000 when served from port 3000.
+- Connection error when the game ended normally.

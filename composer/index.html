@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Multiplayer Snake</title>
+  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+      color: #eee;
+    }
+    #menu {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 1rem;
+      padding: 2rem;
+      background: rgba(255,255,255,0.08);
+      border-radius: 12px;
+      min-width: 320px;
+    }
+    #menu h1 { font-size: 1.5rem; margin-bottom: 0.5rem; }
+    #menu input, #menu button {
+      padding: 0.6rem 1rem;
+      border-radius: 8px;
+      border: 1px solid #444;
+      font-size: 1rem;
+      width: 100%;
+    }
+    #menu input { background: #222; color: #fff; }
+    #menu button {
+      background: #4a9eff;
+      color: #fff;
+      border: none;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    #menu button:hover { background: #3a8eef; }
+    #menu button.secondary { background: #2d7a3e; }
+    #menu button.secondary:hover { background: #256b32; }
+    #roomCode { font-family: monospace; letter-spacing: 0.2em; text-align: center; }
+    #game { display: none; flex-direction: column; align-items: center; gap: 1rem; }
+    #gameHeader {
+      font-size: 1.25rem;
+      font-weight: 600;
+      letter-spacing: 0.15em;
+      color: #4a9eff;
+    }
+    #gameContent { display: flex; flex-direction: row; align-items: flex-start; gap: 1.5rem; }
+    #scoreboard {
+      min-width: 180px;
+      padding: 1rem;
+      background: rgba(255,255,255,0.08);
+      border-radius: 8px;
+      font-size: 0.95rem;
+    }
+    #scoreboard h2 { font-size: 1rem; margin-bottom: 0.75rem; }
+    #scoreboard div { margin: 0.4rem 0; }
+    #canvasWrap { position: relative; }
+    #gameCanvas {
+      display: block;
+      width: 600px;
+      height: 600px;
+      background: #0d0d1a;
+      border-radius: 8px;
+      border: 2px solid #333;
+    }
+    #winnerOverlay {
+      display: none;
+      position: absolute;
+      inset: 0;
+      background: rgba(0,0,0,0.7);
+      border-radius: 8px;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      font-size: 2rem;
+      font-weight: bold;
+    }
+    #winnerOverlay.show { display: flex; }
+  </style>
+</head>
+<body>
+  <div id="menu">
+    <h1>Multiplayer Snake</h1>
+    <input type="text" id="playerName" placeholder="Player Name" maxlength="20" />
+    <button id="createRoom">Create New Room</button>
+    <input type="text" id="roomCodeInput" placeholder="Room Code (4 letters)" maxlength="4" class="room-input" />
+    <button id="joinRoom" class="secondary">Join Existing Room</button>
+  </div>
+
+  <div id="game">
+    <div id="gameHeader">Room: <span id="roomCodeDisplay">----</span></div>
+    <div id="gameContent">
+    <div id="scoreboard">
+      <h2>Scoreboard</h2>
+      <div id="scoreList"></div>
+    </div>
+    <div id="canvasWrap">
+      <canvas id="gameCanvas" width="600" height="600"></canvas>
+      <div id="winnerOverlay">
+        <span id="winnerText"></span>
+        <span style="font-size:1rem;margin-top:0.5rem;">Wins!</span>
+      </div>
+    </div>
+    </div>
+  </div>
+
+  <script>
+    const CELL = 20; // 600/30
+    const GRID_W = 30, GRID_H = 30;
+    const TICK_MS = 150;
+
+    let ws = null;
+    let myName = "";
+    let myBody = [];
+    let myDir = [1, 0];
+    let nextDir = [1, 0];
+    let gameOver = false;
+    let tickInterval = null;
+    let renderInterval = null;
+    let lastState = { players: {}, apples: [] };
+
+    const playerNameEl = document.getElementById("playerName");
+    const createBtn = document.getElementById("createRoom");
+    const roomCodeInput = document.getElementById("roomCodeInput");
+    const joinBtn = document.getElementById("joinRoom");
+    const menuEl = document.getElementById("menu");
+    const gameEl = document.getElementById("game");
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const scoreListEl = document.getElementById("scoreList");
+    const winnerOverlay = document.getElementById("winnerOverlay");
+    const winnerText = document.getElementById("winnerText");
+
+    function getWsUrl(roomCode, name) {
+      const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+      const host = location.hostname;
+      const port = location.port === "3000" ? "8000" : (location.port || (protocol === "wss:" ? 443 : 80));
+      return `${protocol}//${host}:${port}/ws/${roomCode}/${encodeURIComponent(name)}`;
+    }
+
+    createBtn.onclick = () => {
+      const name = playerNameEl.value.trim();
+      if (!name) return alert("Enter player name");
+      const code = Array.from({ length: 4 }, () =>
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[Math.floor(Math.random() * 26)]
+      ).join("");
+      roomCodeInput.value = code;
+      connect(code, name);
+    };
+
+    joinBtn.onclick = () => {
+      const name = playerNameEl.value.trim();
+      const code = roomCodeInput.value.trim().toUpperCase();
+      if (!name) return alert("Enter player name");
+      if (code.length !== 4) return alert("Room code must be 4 letters");
+      connect(code, name);
+    };
+
+    function connect(roomCode, name) {
+      myName = name;
+      document.getElementById("roomCodeDisplay").textContent = roomCode.toUpperCase();
+      ws = new WebSocket(getWsUrl(roomCode, name));
+
+      ws.onopen = () => {
+        menuEl.style.display = "none";
+        gameEl.style.display = "flex";
+      };
+
+      ws.onmessage = (e) => {
+        const msg = JSON.parse(e.data);
+        if (msg.type === "state") {
+          updateState(msg);
+          if (!tickInterval) {
+            tickInterval = setInterval(gameLoop, TICK_MS);
+            renderInterval = setInterval(render, 50);
+          }
+        } else if (msg.type === "game_over") {
+          handleGameOver(msg.winner);
+        } else if (msg.type === "error") {
+          alert(msg.message || "Error");
+        }
+      };
+
+      ws.onerror = () => { if (!gameOver) alert("Connection error"); };
+      ws.onclose = () => {
+        if (tickInterval) clearInterval(tickInterval);
+        if (renderInterval) clearInterval(renderInterval);
+        if (!gameOver) {
+          menuEl.style.display = "flex";
+          gameEl.style.display = "none";
+        }
+      };
+    }
+
+    function updateState(msg) {
+      lastState = { players: msg.players || {}, apples: msg.apples || [] };
+      const me = lastState.players[myName];
+      if (me) myBody = me.body.map(([x, y]) => [x, y]);
+
+      scoreListEl.innerHTML = "";
+      for (const [pname, p] of Object.entries(lastState.players)) {
+        const div = document.createElement("div");
+        div.style.color = p.color;
+        div.textContent = `${pname}: ${p.score}`;
+        scoreListEl.appendChild(div);
+      }
+
+      if (msg.winner) handleGameOver(msg.winner);
+    }
+
+    function handleGameOver(winner) {
+      gameOver = true;
+      if (tickInterval) clearInterval(tickInterval);
+      if (renderInterval) clearInterval(renderInterval);
+      tickInterval = renderInterval = null;
+      winnerText.textContent = winner;
+      winnerText.style.color = "gold";
+      winnerOverlay.classList.add("show");
+      if (typeof confetti === "function") {
+        confetti({ particleCount: 150, spread: 70, origin: { y: 0.6 } });
+      }
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (gameOver) return;
+      switch (e.key) {
+        case "ArrowUp": e.preventDefault(); nextDir = [0, -1]; break;
+        case "ArrowDown": e.preventDefault(); nextDir = [0, 1]; break;
+        case "ArrowLeft": e.preventDefault(); nextDir = [-1, 0]; break;
+        case "ArrowRight": e.preventDefault(); nextDir = [1, 0]; break;
+      }
+    });
+
+    function gameLoop() {
+      if (gameOver || !ws || ws.readyState !== WebSocket.OPEN) return;
+
+      myDir = nextDir;
+      if (myBody.length) {
+        const head = myBody[0];
+        const nx = (head[0] + myDir[0] + GRID_W) % GRID_W;
+        const ny = (head[1] + myDir[1] + GRID_H) % GRID_H;
+        const ate = lastState.apples.some(([ax, ay]) => ax === nx && ay === ny);
+        myBody.unshift([nx, ny]);
+        if (!ate) myBody.pop();
+      }
+
+      ws.send(JSON.stringify({ type: "tick", body: myBody }));
+    }
+
+    function render() {
+      ctx.fillStyle = "#0d0d1a";
+      ctx.fillRect(0, 0, 600, 600);
+
+      for (const [name, p] of Object.entries(lastState.players)) {
+        ctx.fillStyle = p.color;
+        for (const [x, y] of p.body) {
+          ctx.fillRect(x * CELL + 1, y * CELL + 1, CELL - 2, CELL - 2);
+        }
+      }
+      ctx.fillStyle = "#ff4444";
+      for (const [x, y] of (lastState.apples || [])) {
+        ctx.beginPath();
+        ctx.arc(x * CELL + CELL / 2, y * CELL + CELL / 2, CELL / 2 - 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  </script>
+</body>
+</html>
