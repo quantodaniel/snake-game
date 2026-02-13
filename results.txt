@@ -12,3 +12,7 @@
 # Sonnet
 - Error: Can't type WASD to create my name / room.
 - Didn't show the winner's name when the game ended.
+
+# Opus
+- Hiding the board when the game ended.
+- Fixed in the second pass.
