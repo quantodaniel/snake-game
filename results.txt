@@ -19,3 +19,6 @@
 
 # Gemini
 - Nailed it in the first pass.
+
+# Codex
+- Nailed it in the first pass.
