@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Multiplayer Snake Game</title>
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            color: #333;
+        }
+
+        #loginScreen {
+            background: white;
+            padding: 40px;
+            border-radius: 20px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+            text-align: center;
+            max-width: 400px;
+            width: 90%;
+        }
+
+        #loginScreen h1 {
+            margin-bottom: 30px;
+            color: #667eea;
+            font-size: 2em;
+        }
+
+        #loginScreen input {
+            width: 100%;
+            padding: 12px;
+            margin: 10px 0;
+            border: 2px solid #ddd;
+            border-radius: 8px;
+            font-size: 16px;
+            transition: border-color 0.3s;
+        }
+
+        #loginScreen input:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        #loginScreen button {
+            width: 100%;
+            padding: 12px;
+            margin: 10px 0;
+            border: none;
+            border-radius: 8px;
+            font-size: 16px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+
+        #createRoomBtn {
+            background: #667eea;
+            color: white;
+        }
+
+        #createRoomBtn:hover {
+            background: #5568d3;
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+        }
+
+        #joinRoomBtn {
+            background: #764ba2;
+            color: white;
+        }
+
+        #joinRoomBtn:hover {
+            background: #633d8a;
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(118, 75, 162, 0.4);
+        }
+
+        #gameScreen {
+            display: none;
+            background: white;
+            padding: 30px;
+            border-radius: 20px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+        }
+
+        #gameContainer {
+            display: flex;
+            gap: 30px;
+            align-items: flex-start;
+        }
+
+        #roomHeader {
+            text-align: center;
+            margin-bottom: 20px;
+            font-size: 24px;
+            font-weight: bold;
+            color: #667eea;
+        }
+
+        #gameCanvas {
+            border: 3px solid #667eea;
+            border-radius: 10px;
+            background: #f8f9fa;
+        }
+
+        #scoreboard {
+            min-width: 200px;
+            padding: 20px;
+            background: #f8f9fa;
+            border-radius: 10px;
+            border: 2px solid #ddd;
+        }
+
+        #scoreboard h2 {
+            margin-bottom: 15px;
+            color: #667eea;
+            font-size: 20px;
+        }
+
+        .player-score {
+            padding: 10px;
+            margin: 8px 0;
+            background: white;
+            border-radius: 8px;
+            font-weight: bold;
+            border-left: 4px solid;
+        }
+
+        #errorMessage {
+            color: #e74c3c;
+            margin-top: 10px;
+            font-weight: bold;
+        }
+
+        .hidden {
+            display: none !important;
+        }
+    </style>
+</head>
+<body>
+    <!-- Login Screen -->
+    <div id="loginScreen">
+        <h1>🐍 Multiplayer Snake</h1>
+        <input type="text" id="playerNameInput" placeholder="Enter your name" maxlength="20">
+        <button id="createRoomBtn">Create New Room</button>
+        <input type="text" id="roomCodeInput" placeholder="Enter room code (4 letters)" maxlength="4" style="text-transform: uppercase;">
+        <button id="joinRoomBtn">Join Existing Room</button>
+        <div id="errorMessage"></div>
+    </div>
+
+    <!-- Game Screen -->
+    <div id="gameScreen">
+        <div id="roomHeader">Room: <span id="roomCodeDisplay"></span></div>
+        <div id="gameContainer">
+            <canvas id="gameCanvas" width="600" height="600"></canvas>
+            <div id="scoreboard">
+                <h2>Scoreboard</h2>
+                <div id="playersList"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Game constants
+        const GRID_SIZE = 600;
+        const CELL_SIZE = 20;
+        const GRID_CELLS = GRID_SIZE / CELL_SIZE;
+        const TICK_RATE = 150; // ms
+
+        // Game state
+        let ws = null;
+        let gameLoop = null;
+        let myPlayerName = '';
+        let myColor = '';
+        let currentRoomCode = '';
+        let direction = { x: 1, y: 0 }; // Start moving right
+        let nextDirection = { x: 1, y: 0 };
+        let mySnake = [[Math.floor(GRID_CELLS / 2), Math.floor(GRID_CELLS / 2)]];
+        let gameState = {
+            players: {},
+            apples: [],
+            winner: null
+        };
+        let shouldGrow = false;
+
+        // Canvas setup
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // UI Elements
+        const loginScreen = document.getElementById('loginScreen');
+        const gameScreen = document.getElementById('gameScreen');
+        const playerNameInput = document.getElementById('playerNameInput');
+        const roomCodeInput = document.getElementById('roomCodeInput');
+        const createRoomBtn = document.getElementById('createRoomBtn');
+        const joinRoomBtn = document.getElementById('joinRoomBtn');
+        const errorMessage = document.getElementById('errorMessage');
+        const roomCodeDisplay = document.getElementById('roomCodeDisplay');
+        const playersList = document.getElementById('playersList');
+
+        // Generate random 4-letter room code
+        function generateRoomCode() {
+            const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+            let code = '';
+            for (let i = 0; i < 4; i++) {
+                code += chars.charAt(Math.floor(Math.random() * chars.length));
+            }
+            return code;
+        }
+
+        // Connect to WebSocket
+        function connectToRoom(roomCode, playerName) {
+            const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+            const wsUrl = `${protocol}//localhost:8000/ws/${roomCode}/${playerName}`;
+
+            ws = new WebSocket(wsUrl);
+
+            ws.onopen = () => {
+                console.log('Connected to room:', roomCode);
+                currentRoomCode = roomCode;
+                myPlayerName = playerName;
+                roomCodeDisplay.textContent = roomCode;
+                loginScreen.style.display = 'none';
+                gameScreen.style.display = 'block';
+                errorMessage.textContent = '';
+            };
+
+            ws.onmessage = (event) => {
+                const data = JSON.parse(event.data);
+
+                if (data.type === 'error') {
+                    errorMessage.textContent = data.message;
+                    ws.close();
+                    return;
+                }
+
+                if (data.type === 'init') {
+                    myColor = data.color;
+                    gameState.players = data.players;
+                    gameState.apples = data.apples;
+                    mySnake = data.players[myPlayerName].body;
+                    startGame();
+                }
+
+                if (data.type === 'state') {
+                    // Update game state from server
+                    gameState.players = data.players;
+                    gameState.apples = data.apples;
+                    gameState.winner = data.winner;
+
+                    // Check if we ate an apple
+                    if (gameState.players[myPlayerName]) {
+                        const serverScore = gameState.players[myPlayerName].score;
+                        const myScore = mySnake.length - 1;
+                        if (serverScore > myScore) {
+                            shouldGrow = true;
+                        }
+                    }
+
+                    updateScoreboard();
+
+                    // Check for winner
+                    if (gameState.winner) {
+                        endGame();
+                    }
+                }
+            };
+
+            ws.onerror = (error) => {
+                console.error('WebSocket error:', error);
+                errorMessage.textContent = 'Connection error. Please try again.';
+            };
+
+            ws.onclose = () => {
+                console.log('Disconnected from room');
+                if (gameLoop) {
+                    clearInterval(gameLoop);
+                }
+            };
+        }
+
+        // Start game loop
+        function startGame() {
+            gameLoop = setInterval(() => {
+                if (!gameState.winner) {
+                    updateSnake();
+                    sendStateToServer();
+                }
+                render();
+            }, TICK_RATE);
+        }
+
+        // Update snake position
+        function updateSnake() {
+            // Update direction
+            direction = { ...nextDirection };
+
+            // Calculate new head position
+            const head = mySnake[0];
+            let newX = head[0] + direction.x;
+            let newY = head[1] + direction.y;
+
+            // Wrap around screen (Pac-Man effect)
+            if (newX < 0) newX = GRID_CELLS - 1;
+            if (newX >= GRID_CELLS) newX = 0;
+            if (newY < 0) newY = GRID_CELLS - 1;
+            if (newY >= GRID_CELLS) newY = 0;
+
+            // Add new head
+            mySnake.unshift([newX, newY]);
+
+            // Remove tail (unless we should grow)
+            if (!shouldGrow) {
+                mySnake.pop();
+            } else {
+                shouldGrow = false;
+            }
+        }
+
+        // Send state to server
+        function sendStateToServer() {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({
+                    type: 'update',
+                    body: mySnake
+                }));
+            }
+        }
+
+        // Render game
+        function render() {
+            // Clear canvas
+            ctx.fillStyle = '#f8f9fa';
+            ctx.fillRect(0, 0, GRID_SIZE, GRID_SIZE);
+
+            // Draw grid lines
+            ctx.strokeStyle = '#e0e0e0';
+            ctx.lineWidth = 1;
+            for (let i = 0; i <= GRID_CELLS; i++) {
+                ctx.beginPath();
+                ctx.moveTo(i * CELL_SIZE, 0);
+                ctx.lineTo(i * CELL_SIZE, GRID_SIZE);
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.moveTo(0, i * CELL_SIZE);
+                ctx.lineTo(GRID_SIZE, i * CELL_SIZE);
+                ctx.stroke();
+            }
+
+            // Draw apples
+            ctx.fillStyle = '#e74c3c';
+            gameState.apples.forEach(apple => {
+                ctx.beginPath();
+                ctx.arc(
+                    apple[0] * CELL_SIZE + CELL_SIZE / 2,
+                    apple[1] * CELL_SIZE + CELL_SIZE / 2,
+                    CELL_SIZE / 2 - 2,
+                    0,
+                    Math.PI * 2
+                );
+                ctx.fill();
+            });
+
+            // Draw all snakes
+            Object.entries(gameState.players).forEach(([playerName, playerData]) => {
+                const body = playerName === myPlayerName ? mySnake : playerData.body;
+                ctx.fillStyle = playerData.color;
+
+                body.forEach((segment, index) => {
+                    // Draw with slight gradient for depth
+                    const alpha = 1 - (index / body.length) * 0.3;
+                    ctx.globalAlpha = alpha;
+                    ctx.fillRect(
+                        segment[0] * CELL_SIZE + 1,
+                        segment[1] * CELL_SIZE + 1,
+                        CELL_SIZE - 2,
+                        CELL_SIZE - 2
+                    );
+                });
+                ctx.globalAlpha = 1;
+
+                // Draw player name above snake head
+                const head = body[0];
+                ctx.fillStyle = '#333';
+                ctx.font = 'bold 12px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText(
+                    playerName,
+                    head[0] * CELL_SIZE + CELL_SIZE / 2,
+                    head[1] * CELL_SIZE - 5
+                );
+            });
+
+            // Draw winner message
+            if (gameState.winner) {
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+                ctx.fillRect(0, 0, GRID_SIZE, GRID_SIZE);
+
+                ctx.fillStyle = 'white';
+                ctx.font = 'bold 48px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText(
+                    `${gameState.winner} Wins!`,
+                    GRID_SIZE / 2,
+                    GRID_SIZE / 2
+                );
+            }
+        }
+
+        // Update scoreboard
+        function updateScoreboard() {
+            playersList.innerHTML = '';
+
+            // Sort players by score
+            const sortedPlayers = Object.entries(gameState.players)
+                .sort(([, a], [, b]) => b.score - a.score);
+
+            sortedPlayers.forEach(([playerName, playerData]) => {
+                const playerDiv = document.createElement('div');
+                playerDiv.className = 'player-score';
+                playerDiv.style.borderLeftColor = playerData.color;
+                playerDiv.style.color = playerData.color;
+                playerDiv.textContent = `${playerName}: ${playerData.score}`;
+                playersList.appendChild(playerDiv);
+            });
+        }
+
+        // End game with confetti
+        function endGame() {
+            // Don't clear the game loop - let it keep rendering the winner message
+            // The game loop already stops updating when there's a winner
+
+            // Trigger confetti
+            const duration = 3000;
+            const end = Date.now() + duration;
+
+            (function frame() {
+                confetti({
+                    particleCount: 3,
+                    angle: 60,
+                    spread: 55,
+                    origin: { x: 0 },
+                    colors: ['#667eea', '#764ba2', '#f093fb', '#4facfe']
+                });
+                confetti({
+                    particleCount: 3,
+                    angle: 120,
+                    spread: 55,
+                    origin: { x: 1 },
+                    colors: ['#667eea', '#764ba2', '#f093fb', '#4facfe']
+                });
+
+                if (Date.now() < end) {
+                    requestAnimationFrame(frame);
+                }
+            }());
+        }
+
+        // Keyboard controls
+        document.addEventListener('keydown', (e) => {
+            // Only process game controls if game screen is visible
+            if (gameScreen.style.display !== 'block') {
+                return;
+            }
+
+            switch(e.key) {
+                case 'ArrowUp':
+                case 'w':
+                case 'W':
+                    if (direction.y === 0) nextDirection = { x: 0, y: -1 };
+                    e.preventDefault();
+                    break;
+                case 'ArrowDown':
+                case 's':
+                case 'S':
+                    if (direction.y === 0) nextDirection = { x: 0, y: 1 };
+                    e.preventDefault();
+                    break;
+                case 'ArrowLeft':
+                case 'a':
+                case 'A':
+                    if (direction.x === 0) nextDirection = { x: -1, y: 0 };
+                    e.preventDefault();
+                    break;
+                case 'ArrowRight':
+                case 'd':
+                case 'D':
+                    if (direction.x === 0) nextDirection = { x: 1, y: 0 };
+                    e.preventDefault();
+                    break;
+            }
+        });
+
+        // Button handlers
+        createRoomBtn.addEventListener('click', () => {
+            const playerName = playerNameInput.value.trim();
+            if (!playerName) {
+                errorMessage.textContent = 'Please enter your name';
+                return;
+            }
+            const roomCode = generateRoomCode();
+            connectToRoom(roomCode, playerName);
+        });
+
+        joinRoomBtn.addEventListener('click', () => {
+            const playerName = playerNameInput.value.trim();
+            const roomCode = roomCodeInput.value.trim().toUpperCase();
+
+            if (!playerName) {
+                errorMessage.textContent = 'Please enter your name';
+                return;
+            }
+            if (!roomCode || roomCode.length !== 4) {
+                errorMessage.textContent = 'Please enter a valid 4-letter room code';
+                return;
+            }
+
+            connectToRoom(roomCode, playerName);
+        });
+
+        // Allow pressing Enter in inputs
+        playerNameInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') {
+                createRoomBtn.click();
+            }
+        });
+
+        roomCodeInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') {
+                joinRoomBtn.click();
+            }
+        });
+    </script>
+</body>
+</html>

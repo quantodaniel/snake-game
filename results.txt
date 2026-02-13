@@ -8,3 +8,7 @@
 - Third pass: Problem was the event listener.
 - Error: Frontend is served on port 3000 and backend on port 8000. The WebSocket URL uses location.host (port 3000), but the WebSocket handler runs on port 8000. Updating the frontend to connect to port 8000 when served from port 3000.
 - Fourth pass: Fixed the issue.
+
+# Sonnet
+- Error: Can't type WASD to create my name / room.
+- Didn't show the winner's name when the game ended.
